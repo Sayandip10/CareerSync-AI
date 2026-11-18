@@ -1,3 +1,5 @@
+
+import EditJob from "./components/admin/EditJob";
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import Navbar from './components/shared/Navbar'
 import Login from './components/auth/Login'
@@ -66,6 +68,14 @@ const appRouter = createBrowserRouter([
     path:"/admin/jobs/create",
     element:<ProtectedRoute><PostJob/></ProtectedRoute> 
   },
+  {
+    path: "/admin/jobs/:id/edit",
+    element: (
+        <ProtectedRoute>
+            <EditJob />
+        </ProtectedRoute>
+    )
+},
   {
     path:"/admin/jobs/:id/applicants",
     element:<ProtectedRoute><Applicants/></ProtectedRoute> 
