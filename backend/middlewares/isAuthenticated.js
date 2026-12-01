@@ -1,25 +1,43 @@
-import jwt from "jsonwebtoken";
 
-const isAuthenticated = async (req, res, next) => {
+import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
+
+const isAuthenticated = (req, res, next) => {
     try {
-        const token = req.cookies.token;
+        const token = req.cookies?.token;
+
         if (!token) {
             return res.status(401).json({
-                message: "User not authenticated",
                 success: false,
-            })
+                message: "User not authenticated"
+            });
         }
-        const decode = await jwt.verify(token, process.env.SECRET_KEY);
-        if(!decode){
+
+        const decoded = jwt.verify(
+            token,
+            process.env.SECRET_KEY,
+            { algorithms: ["HS256"] }
+        );
+
+        if (
+            !decoded ||
+            !mongoose.isValidObjectId(decoded.userId)
+        ) {
             return res.status(401).json({
-                message:"Invalid token",
-                success:false
-            })
-        };
-        req.id = decode.userId;
+                success: false,
+                message: "Invalid authentication token"
+            });
+        }
+
+        req.id = decoded.userId;
         next();
+
     } catch (error) {
-        console.log(error);
+        return res.status(401).json({
+            success: false,
+            message: "Invalid or expired token"
+        });
     }
-}
+};
+
 export default isAuthenticated;

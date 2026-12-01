@@ -1,0 +1,15 @@
+$kind: http-request
+name: http://localhost:8000/api/v1/ai/analyze-pdf
+description: ""
+url: http://localhost:8000/api/v1/ai/analyze-pdf
+method: POST
+body:
+  type: formdata
+  content:
+    - type: file
+      key: resume
+      src:
+        - /C:/Users/rsaya/OneDrive/Desktop/SAYANDIP_ROY_RESUME OLD.pdf
+      description: ""
+      disabled: false
+order: 1000

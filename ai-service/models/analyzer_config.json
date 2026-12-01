@@ -1,0 +1,15 @@
+{
+  "model_type": "Custom BiLSTM + Dictionary",
+  "skill_dictionary_size": 546,
+  "normalization_enabled": true,
+  "negative_context_filter": true,
+  "domains": [
+    "Software & IT",
+    "Human Resources",
+    "Sales & Marketing",
+    "Finance & Accounting",
+    "Healthcare",
+    "Education",
+    "General Professional"
+  ]
+}

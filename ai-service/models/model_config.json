@@ -1,0 +1,13 @@
+{
+  "model_type": "BiLSTM",
+  "vocab_size": 25124,
+  "embedding_dim": 128,
+  "hidden_dim": 128,
+  "num_labels": 3,
+  "padding_idx": 0,
+  "labels": {
+    "O": 0,
+    "B-SKILL": 1,
+    "I-SKILL": 2
+  }
+}
