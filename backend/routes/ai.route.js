@@ -22,7 +22,7 @@ router.post(
     analyzeResume
 );
 
-// Analyze uploaded PDF resume
+// Analyze uploaded PDF
 router.post(
     "/analyze-pdf",
     isAuthenticated,
@@ -30,27 +30,28 @@ router.post(
     analyzeResumePDF
 );
 
-// Compare resume skills with job requirements
+// Compare resume with job
 router.post(
     "/compare-job",
     isAuthenticated,
     compareResumeWithJob
 );
 
-// Retrieve saved AI-detected skills
+// Get detected skills
 router.get(
     "/my-analysis",
     isAuthenticated,
     getMyAIAnalysis
 );
 
-// Approve selected AI-detected skills
+// Approve detected skills
 router.post(
     "/approve-skills",
     isAuthenticated,
     approveAISkills
 );
 
+// Get personalized recommendations
 router.get(
     "/recommended-jobs",
     isAuthenticated,

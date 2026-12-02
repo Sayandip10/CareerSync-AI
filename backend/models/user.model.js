@@ -35,19 +35,32 @@ const userSchema = new mongoose.Schema(
                 type: String
             },
 
-            // Manually entered or approved skills
-            skills: [{
-                type: String
-            }],
+            // Existing profile skills (preserved)
+            skills: {
+                type: [String],
+                default: []
+            },
 
-            // Skills detected by our custom AI analyzer
+            // Skills detected from the latest resume
             aiDetectedSkills: {
                 type: [String],
                 default: []
             },
 
-            // Timestamp of the most recent AI analysis
+            // Latest resume analysis timestamp
             aiAnalyzedAt: {
+                type: Date,
+                default: null
+            },
+
+            // Skills approved from the latest resume
+            approvedResumeSkills: {
+                type: [String],
+                default: []
+            },
+
+            // Approval timestamp
+            aiSkillsApprovedAt: {
                 type: Date,
                 default: null
             },

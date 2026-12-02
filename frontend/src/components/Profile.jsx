@@ -1,10 +1,23 @@
 
 import React, { useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
-import { Contact, Mail, Pen } from "lucide-react";
+
+import {
+    useDispatch,
+    useSelector
+} from "react-redux";
+
+import {
+    Contact,
+    Mail,
+    Pen
+} from "lucide-react";
 
 import Navbar from "./shared/Navbar";
-import { Avatar, AvatarImage } from "./ui/avatar";
+import {
+    Avatar,
+    AvatarImage
+} from "./ui/avatar";
+
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { Label } from "./ui/label";
@@ -22,53 +35,73 @@ const Profile = () => {
     useGetAppliedJobs();
 
     const dispatch = useDispatch();
-    const { user } = useSelector((store) => store.auth);
 
-    // Profile edit dialog
+    const { user } = useSelector(
+        (store) => store.auth
+    );
+
     const [open, setOpen] = useState(false);
 
-    // Refresh AI-detected skills after resume analysis
-    const [analysisRefreshKey, setAnalysisRefreshKey] = useState(0);
+    const [
+        analysisRefreshKey,
+        setAnalysisRefreshKey
+    ] = useState(0);
 
-    // Refresh job recommendations after skills are approved
     const [
         recommendationsRefreshKey,
         setRecommendationsRefreshKey
     ] = useState(0);
 
-    // Manual and AI-approved profile skills
-    const manualSkills = Array.isArray(user?.profile?.skills)
+    const manualSkills = Array.isArray(
+        user?.profile?.skills
+    )
         ? user.profile.skills
         : [];
 
-    // Existing uploaded resume
-    const resumeUrl = user?.profile?.resume;
-    const resumeName = user?.profile?.resumeOriginalName;
+    const resumeUrl =
+        user?.profile?.resume;
 
-    // Called after successful PDF analysis and MongoDB save
+    const resumeName =
+        user?.profile?.resumeOriginalName;
+
+    // Called after successful PDF analysis
     const handleAnalysisComplete = () => {
-        setAnalysisRefreshKey((prev) => prev + 1);
+        setAnalysisRefreshKey(
+            (prev) => prev + 1
+        );
+
+        // Immediately refresh recommendations
+        // to reflect the pending approval state.
+        setRecommendationsRefreshKey(
+            (prev) => prev + 1
+        );
     };
 
-    // Called after AI-detected skills are approved
-    const handleSkillsApproved = (approvedSkills) => {
-        if (!Array.isArray(approvedSkills) || !user) {
-            return;
+    // Called after skills are approved
+    const handleSkillsApproved = (
+        approvedProfileSkills
+    ) => {
+        if (
+            Array.isArray(approvedProfileSkills) &&
+            user
+        ) {
+            const updatedUser = {
+                ...user,
+                profile: {
+                    ...(user.profile || {}),
+                    skills: approvedProfileSkills
+                }
+            };
+
+            dispatch(
+                setUser(updatedUser)
+            );
         }
 
-        // Update Redux user data
-        const updatedUser = {
-            ...user,
-            profile: {
-                ...(user.profile || {}),
-                skills: approvedSkills
-            }
-        };
-
-        dispatch(setUser(updatedUser));
-
-        // Refresh personalized job recommendations
-        setRecommendationsRefreshKey((prev) => prev + 1);
+        // Fetch newly calculated job matches
+        setRecommendationsRefreshKey(
+            (prev) => prev + 1
+        );
     };
 
     return (
@@ -99,7 +132,8 @@ const Profile = () => {
                             </h1>
 
                             <p className="text-gray-600">
-                                {user?.profile?.bio || "No bio added"}
+                                {user?.profile?.bio ||
+                                    "No bio added"}
                             </p>
                         </div>
                     </div>
@@ -133,7 +167,7 @@ const Profile = () => {
                     </div>
                 </div>
 
-                {/* My Skills */}
+                {/* Existing Profile Skills */}
                 <div className="my-5">
 
                     <h2 className="font-semibold text-lg mb-3">
@@ -141,26 +175,26 @@ const Profile = () => {
                     </h2>
 
                     <div className="flex flex-wrap items-center gap-2">
-
                         {manualSkills.length > 0 ? (
-                            manualSkills.map((skill, index) => (
-                                <Badge
-                                    key={`${skill}-${index}`}
-                                    className="px-3 py-1"
-                                >
-                                    {skill}
-                                </Badge>
-                            ))
+                            manualSkills.map(
+                                (skill, index) => (
+                                    <Badge
+                                        key={`${skill}-${index}`}
+                                        className="px-3 py-1"
+                                    >
+                                        {skill}
+                                    </Badge>
+                                )
+                            )
                         ) : (
                             <span className="text-gray-500">
                                 No skills added yet
                             </span>
                         )}
-
                     </div>
                 </div>
 
-                {/* Existing Resume */}
+                {/* Uploaded Resume */}
                 <div className="grid w-full max-w-sm items-center gap-1.5">
 
                     <Label className="text-md font-bold">
@@ -174,7 +208,8 @@ const Profile = () => {
                             rel="noopener noreferrer"
                             className="text-blue-500 hover:underline break-all"
                         >
-                            {resumeName || "View Resume"}
+                            {resumeName ||
+                                "View Resume"}
                         </a>
                     ) : (
                         <span className="text-gray-500">
@@ -184,23 +219,31 @@ const Profile = () => {
                 </div>
             </div>
 
-            {/* AI Features - Students Only */}
+            {/* AI Features — Students Only */}
             {user?.role === "student" && (
                 <>
-                    {/* Step 91: AI Resume Analyzer */}
+                    {/* AI Resume Analyzer */}
                     <AIResumeAnalyzer
-                        onAnalysisComplete={handleAnalysisComplete}
+                        onAnalysisComplete={
+                            handleAnalysisComplete
+                        }
                     />
 
-                    {/* Step 92: AI Skill Approval */}
+                    {/* AI Skill Approval */}
                     <AIDetectedSkills
-                        refreshKey={analysisRefreshKey}
-                        onSkillsApproved={handleSkillsApproved}
+                        refreshKey={
+                            analysisRefreshKey
+                        }
+                        onSkillsApproved={
+                            handleSkillsApproved
+                        }
                     />
 
-                    {/* Step 93: Personalized Job Recommendations */}
+                    {/* Job Recommendations */}
                     <AIJobRecommendations
-                        refreshKey={recommendationsRefreshKey}
+                        refreshKey={
+                            recommendationsRefreshKey
+                        }
                     />
                 </>
             )}
@@ -215,7 +258,7 @@ const Profile = () => {
                 <AppliedJobTable />
             </div>
 
-            {/* Update Profile Dialog */}
+            {/* Profile Update Dialog */}
             <UpdateProfileDialog
                 open={open}
                 setOpen={setOpen}
