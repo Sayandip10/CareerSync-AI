@@ -24,3 +24,6 @@ ai-service/models_backup_v1/
 .idea/
 .DS_Store
 Thumbs.db
+ai-service/venv/
+ai-service/.venv/
+ai-service/models_backup_v1/
