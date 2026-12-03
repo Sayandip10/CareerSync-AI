@@ -12,69 +12,151 @@ import jobRoute from "./routes/job.route.js";
 import applicationRoute from "./routes/application.route.js";
 import aiRoute from "./routes/ai.route.js";
 
+// Load environment variables
 dotenv.config();
 
 const app = express();
+
 const PORT = Number(process.env.PORT) || 8000;
 const isProduction = process.env.NODE_ENV === "production";
+
+// Trust Render's reverse proxy
+if (isProduction) {
+    app.set("trust proxy", 1);
+}
+
+// Disable Express signature
+app.disable("x-powered-by");
 
 // Allowed frontend origins
 const allowedOrigins = (
     process.env.FRONTEND_URLS ||
     process.env.FRONTEND_URL ||
-    "http://localhost:5173"
+    (isProduction ? "" : "http://localhost:5173")
 )
     .split(",")
-    .map((origin) => origin.trim().replace(/\/$/, ""))
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean);
 
-// Disable Express signature
-app.disable("x-powered-by");
+// Validate production configuration
+const validateEnvironment = () => {
+    const required = [
+        "MONGO_URI",
+        "SECRET_KEY"
+    ];
 
-// CORS must run before routes
-app.use(
-    cors({
-        origin(origin, callback) {
-            if (!origin || allowedOrigins.includes(origin)) {
-                return callback(null, true);
-            }
+    if (isProduction) {
+        required.push(
+            "CLOUD_NAME",
+            "API_KEY",
+            "API_SECRET",
+            "AI_SERVICE_URL"
+        );
 
-            return callback(
-                new Error("Origin not allowed by CORS")
+        if (allowedOrigins.length === 0) {
+            throw new Error(
+                "FRONTEND_URL or FRONTEND_URLS is required in production"
             );
-        },
-        credentials: true,
-        methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization"]
+        }
+    }
+
+    for (const key of required) {
+        if (!process.env[key]?.trim()) {
+            throw new Error(
+                `Missing required environment variable: ${key}`
+            );
+        }
+    }
+};
+
+// CORS configuration
+const corsOptions = {
+    origin(origin, callback) {
+        // Allow requests without Origin (e.g. server-to-server)
+        if (!origin) {
+            return callback(null, true);
+        }
+
+        const normalizedOrigin =
+            origin.replace(/\/+$/, "");
+
+        if (allowedOrigins.includes(normalizedOrigin)) {
+            return callback(null, true);
+        }
+
+        const error = new Error(
+            "Origin not allowed by CORS"
+        );
+
+        error.status = 403;
+
+        return callback(error);
+    },
+
+    credentials: true,
+
+    methods: [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS"
+    ],
+
+    allowedHeaders: [
+        "Content-Type",
+        "Authorization"
+    ],
+
+    optionsSuccessStatus: 204
+};
+
+// Apply CORS before routes
+app.use(cors(corsOptions));
+
+// Request body parsers
+app.use(
+    express.json({
+        limit: "1mb"
     })
 );
 
-// Request parsers
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({
-    extended: true,
-    limit: "1mb"
-}));
+app.use(
+    express.urlencoded({
+        extended: true,
+        limit: "1mb"
+    })
+);
+
+// Cookie parser
 app.use(cookieParser());
 
 // Health check
 app.get("/health", (req, res) => {
     res.status(200).json({
         success: true,
-        message: "Job Portal API is running"
+        message: "Job Portal API is running",
+        environment: isProduction
+            ? "production"
+            : "development"
     });
 });
 
 // API routes
 app.use("/api/v1/user", userRoute);
+
 app.use("/api/v1/company", companyRoute);
+
 app.use("/api/v1/job", jobRoute);
+
 app.use("/api/v1/application", applicationRoute);
+
 app.use("/api/v1/ai", aiRoute);
 
-// Unknown routes
+// Unknown API routes
 app.use((req, res) => {
-    res.status(404).json({
+    return res.status(404).json({
         success: false,
         message: "API endpoint not found"
     });
@@ -82,7 +164,10 @@ app.use((req, res) => {
 
 // Centralized error handler
 app.use((err, req, res, next) => {
-    console.error("Express error:", err);
+    console.error(
+        "Express error:",
+        err.message
+    );
 
     // Invalid JSON
     if (
@@ -98,44 +183,91 @@ app.use((err, req, res, next) => {
 
     // Multer upload errors
     if (err.name === "MulterError") {
+        let message = "Invalid file upload";
+
+        if (err.code === "LIMIT_FILE_SIZE") {
+            message = "Uploaded file is too large";
+        }
+
+        if (err.code === "LIMIT_UNEXPECTED_FILE") {
+            message = "Unexpected upload field";
+        }
+
         return res.status(400).json({
             success: false,
-            message:
-                err.code === "LIMIT_FILE_SIZE"
-                    ? "Uploaded file is too large"
-                    : "Invalid file upload"
+            message
         });
     }
 
-    if (err.message === "Origin not allowed by CORS") {
+    // CORS errors
+    if (err.status === 403) {
         return res.status(403).json({
             success: false,
             message: "Origin not allowed"
         });
     }
 
-    // Generic error response
+    // Other request errors
+    if (
+        Number.isInteger(err.status) &&
+        err.status >= 400 &&
+        err.status < 500
+    ) {
+        return res.status(err.status).json({
+            success: false,
+            message: isProduction
+                ? "Invalid request"
+                : err.message
+        });
+    }
+
+    // Internal server errors
     return res.status(500).json({
         success: false,
         message: "Internal server error"
     });
 });
 
-// Start only after connecting to MongoDB
+// Start backend after MongoDB connection
 const startServer = async () => {
     try {
+        validateEnvironment();
+
         await connectDB();
 
-        app.listen(PORT, "0.0.0.0", () => {
-            console.log(
-                `Job Portal backend running on port ${PORT}`
+        const server = app.listen(
+            PORT,
+            "0.0.0.0",
+            () => {
+                console.log(
+                    `Job Portal backend running on port ${PORT}`
+                );
+
+                console.log(
+                    `Environment: ${
+                        isProduction
+                            ? "production"
+                            : "development"
+                    }`
+                );
+            }
+        );
+
+        server.on("error", (error) => {
+            console.error(
+                "HTTP server error:",
+                error.message
             );
-            console.log(
-                `Environment: ${isProduction ? "production" : "development"}`
-            );
+
+            process.exit(1);
         });
+
     } catch (error) {
-        console.error("Server startup failed:", error);
+        console.error(
+            "Server startup failed:",
+            error.message
+        );
+
         process.exit(1);
     }
 };
