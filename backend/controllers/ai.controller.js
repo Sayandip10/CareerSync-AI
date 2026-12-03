@@ -2,13 +2,15 @@
 import { User } from "../models/user.model.js";
 import { Job } from "../models/job.model.js";
 import { compareSkills } from "../utils/skillMatcher.js";
-
 import mongoose from "mongoose";
 import { PDFParse } from "pdf-parse";
 
 const AI_SERVICE_URL =
     process.env.AI_SERVICE_URL ||
     "http://127.0.0.1:8001/analyze-neural-universal";
+
+const AI_TIMEOUT_MS = 120000;
+const AI_RETRY_DELAY_MS = 2000;
 
 // Remove empty and duplicate skills
 const cleanSkills = (skills) => {
@@ -49,8 +51,6 @@ const saveDetectedSkills = async (userId, skills) => {
             $set: {
                 "profile.aiDetectedSkills": cleanedSkills,
                 "profile.aiAnalyzedAt": new Date(),
-
-                // Reset approval when a new resume is analyzed
                 "profile.approvedResumeSkills": [],
                 "profile.aiSkillsApprovedAt": null
             }
@@ -61,9 +61,7 @@ const saveDetectedSkills = async (userId, skills) => {
         }
     );
 
-    if (!user) {
-        return null;
-    }
+    if (!user) return null;
 
     return {
         skills: user.profile.aiDetectedSkills,
@@ -71,33 +69,123 @@ const saveDetectedSkills = async (userId, skills) => {
     };
 };
 
-// Call custom FastAPI AI service
-const requestAIAnalysis = async (text) => {
-    const response = await fetch(AI_SERVICE_URL, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-            text
-        }),
-        signal: AbortSignal.timeout(30000)
-    });
-
-    if (!response.ok) {
-        throw new Error(
-            `AI service returned HTTP ${response.status}`
-        );
+// Custom error for AI service failures
+class AIServiceError extends Error {
+    constructor(message, status = 503, retryable = false) {
+        super(message);
+        this.name = "AIServiceError";
+        this.status = status;
+        this.retryable = retryable;
     }
+}
 
-    const result = await response.json();
+const isTemporaryNetworkError = (error) =>
+    error?.name === "TimeoutError" ||
+    error?.name === "AbortError" ||
+    error instanceof TypeError;
 
-    const skills = cleanSkills(result.skills);
+const aiFailureResponse = (error, fallbackMessage) => ({
+    status:
+        error instanceof AIServiceError
+            ? error.status
+            : 500,
+    message:
+        error instanceof AIServiceError
+            ? error.message
+            : fallbackMessage
+});
 
-    return {
-        skills,
-        total_skills: skills.length
-    };
+// Call FastAPI with timeout and one controlled retry
+const requestAIAnalysis = async (text) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const response = await fetch(AI_SERVICE_URL, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ text }),
+                signal: AbortSignal.timeout(AI_TIMEOUT_MS)
+            });
+
+            if (!response.ok) {
+                const retryable =
+                    response.status === 429 ||
+                    response.status >= 500;
+
+                throw new AIServiceError(
+                    retryable
+                        ? "AI service is temporarily unavailable. Please try again."
+                        : "AI service rejected the analysis request.",
+                    retryable ? 503 : 502,
+                    retryable
+                );
+            }
+
+            let result;
+
+            try {
+                result = await response.json();
+            } catch {
+                throw new AIServiceError(
+                    "AI service returned an invalid response.",
+                    502
+                );
+            }
+
+            let skills;
+
+            try {
+                skills = cleanSkills(result?.skills);
+            } catch {
+                throw new AIServiceError(
+                    "AI service returned invalid skills.",
+                    502
+                );
+            }
+
+            return {
+                skills,
+                total_skills: skills.length
+            };
+        } catch (error) {
+            const timeout =
+                error?.name === "TimeoutError" ||
+                error?.name === "AbortError";
+
+            const normalized =
+                error instanceof AIServiceError
+                    ? error
+                    : isTemporaryNetworkError(error)
+                        ? new AIServiceError(
+                            timeout
+                                ? "AI analysis timed out while the service was starting. Please retry."
+                                : "Could not connect to the AI service. Please retry.",
+                            timeout ? 504 : 503,
+                            true
+                        )
+                        : error;
+
+            if (
+                attempt === 0 &&
+                normalized instanceof AIServiceError &&
+                normalized.retryable
+            ) {
+                console.warn(
+                    "Temporary AI request failure; retrying once:",
+                    normalized.message
+                );
+
+                await new Promise((resolve) =>
+                    setTimeout(resolve, AI_RETRY_DELAY_MS)
+                );
+
+                continue;
+            }
+
+            throw normalized;
+        }
+    }
 };
 
 // 1. Analyze pasted resume text
@@ -122,28 +210,26 @@ export const analyzeResume = async (req, res) => {
             });
         }
 
-        const result = await requestAIAnalysis(
-            text.trim()
-        );
+        const result = await requestAIAnalysis(text.trim());
 
-        // Preserve existing text-analysis behavior:
-        // only PDF analysis saves skills to MongoDB.
+        // Text analysis does not save skills to MongoDB
         return res.status(200).json({
             success: true,
             message: "Resume analyzed successfully",
             skills: result.skills,
             total_skills: result.total_skills
         });
-
     } catch (error) {
-        console.error(
-            "AI text analysis error:",
-            error
+        console.error("AI text analysis error:", error);
+
+        const failure = aiFailureResponse(
+            error,
+            "Unable to analyze resume text"
         );
 
-        return res.status(503).json({
+        return res.status(failure.status).json({
             success: false,
-            message: "AI service is unavailable"
+            message: failure.message
         });
     }
 };
@@ -174,15 +260,11 @@ export const analyzeResumePDF = async (req, res) => {
         }
 
         parser = new PDFParse({
-            data: new Uint8Array(
-                req.file.buffer
-            )
+            data: new Uint8Array(req.file.buffer)
         });
 
         const pdfData = await parser.getText();
-
-        const resumeText =
-            pdfData.text?.trim();
+        const resumeText = pdfData.text?.trim();
 
         if (!resumeText) {
             return res.status(422).json({
@@ -198,15 +280,12 @@ export const analyzeResumePDF = async (req, res) => {
             });
         }
 
-        const result = await requestAIAnalysis(
-            resumeText
-        );
+        const result = await requestAIAnalysis(resumeText);
 
-        const savedAnalysis =
-            await saveDetectedSkills(
-                req.id,
-                result.skills
-            );
+        const savedAnalysis = await saveDetectedSkills(
+            req.id,
+            result.skills
+        );
 
         if (!savedAnalysis) {
             return res.status(403).json({
@@ -222,30 +301,26 @@ export const analyzeResumePDF = async (req, res) => {
                 "PDF resume analyzed and skills saved successfully",
             filename: req.file.originalname,
             skills: savedAnalysis.skills,
-            total_skills:
-                savedAnalysis.skills.length,
-            analyzedAt:
-                savedAnalysis.analyzedAt,
+            total_skills: savedAnalysis.skills.length,
+            analyzedAt: savedAnalysis.analyzedAt,
             saved: true,
             savedToProfile: true
         });
-
     } catch (error) {
-        console.error(
-            "PDF analysis error:",
-            error
+        console.error("PDF analysis error:", error);
+
+        const failure = aiFailureResponse(
+            error,
+            "Unable to analyze PDF resume"
         );
 
-        return res.status(500).json({
+        return res.status(failure.status).json({
             success: false,
-            message: "Unable to analyze PDF resume"
+            message: failure.message
         });
-
     } finally {
         if (parser) {
-            await parser.destroy().catch(
-                () => {}
-            );
+            await parser.destroy().catch(() => {});
         }
     }
 };
@@ -253,10 +328,7 @@ export const analyzeResumePDF = async (req, res) => {
 // 3. Compare resume skills with a job
 export const compareResumeWithJob = async (req, res) => {
     try {
-        const {
-            jobId,
-            resumeSkills
-        } = req.body ?? {};
+        const { jobId, resumeSkills } = req.body ?? {};
 
         if (
             !jobId ||
@@ -283,13 +355,8 @@ export const compareResumeWithJob = async (req, res) => {
         }
 
         const job = await Job.findById(jobId)
-            .select(
-                "title requirements company"
-            )
-            .populate(
-                "company",
-                "name"
-            );
+            .select("title requirements company")
+            .populate("company", "name");
 
         if (!job) {
             return res.status(404).json({
@@ -303,11 +370,10 @@ export const compareResumeWithJob = async (req, res) => {
             job.requirements || []
         );
 
-        const suggestions =
-            comparison.missingSkills.map(
-                (skill) =>
-                    `Consider learning or gaining experience with ${skill}.`
-            );
+        const suggestions = comparison.missingSkills.map(
+            (skill) =>
+                `Consider learning or gaining experience with ${skill}.`
+        );
 
         return res.status(200).json({
             success: true,
@@ -316,23 +382,17 @@ export const compareResumeWithJob = async (req, res) => {
             job: {
                 id: job._id,
                 title: job.title,
-                company:
-                    job.company?.name || "Unknown"
+                company: job.company?.name || "Unknown"
             },
             ...comparison,
             suggestions
         });
-
     } catch (error) {
-        console.error(
-            "Job comparison error:",
-            error
-        );
+        console.error("Job comparison error:", error);
 
         return res.status(500).json({
             success: false,
-            message:
-                "Unable to compare resume with job"
+            message: "Unable to compare resume with job"
         });
     }
 };
@@ -340,13 +400,12 @@ export const compareResumeWithJob = async (req, res) => {
 // 4. Get saved AI analysis
 export const getMyAIAnalysis = async (req, res) => {
     try {
-        const user = await User.findById(req.id)
-            .select(
-                "role profile.aiDetectedSkills " +
-                "profile.aiAnalyzedAt " +
-                "profile.approvedResumeSkills " +
-                "profile.aiSkillsApprovedAt"
-            );
+        const user = await User.findById(req.id).select(
+            "role profile.aiDetectedSkills " +
+            "profile.aiAnalyzedAt " +
+            "profile.approvedResumeSkills " +
+            "profile.aiSkillsApprovedAt"
+        );
 
         if (!user) {
             return res.status(404).json({
@@ -364,32 +423,24 @@ export const getMyAIAnalysis = async (req, res) => {
         }
 
         const profile = user.profile || {};
-
-        const skills =
-            profile.aiDetectedSkills || [];
+        const skills = profile.aiDetectedSkills || [];
 
         return res.status(200).json({
             success: true,
             skills,
             total_skills: skills.length,
-            analyzedAt:
-                profile.aiAnalyzedAt || null,
+            analyzedAt: profile.aiAnalyzedAt || null,
             approvedResumeSkills:
                 profile.approvedResumeSkills || [],
             aiSkillsApprovedAt:
                 profile.aiSkillsApprovedAt || null
         });
-
     } catch (error) {
-        console.error(
-            "Get AI analysis error:",
-            error
-        );
+        console.error("Get AI analysis error:", error);
 
         return res.status(500).json({
             success: false,
-            message:
-                "Unable to retrieve AI analysis"
+            message: "Unable to retrieve AI analysis"
         });
     }
 };
@@ -397,10 +448,7 @@ export const getMyAIAnalysis = async (req, res) => {
 // 5. Approve skills from latest resume
 export const approveAISkills = async (req, res) => {
     try {
-        const {
-            skills,
-            analyzedAt
-        } = req.body ?? {};
+        const { skills, analyzedAt } = req.body ?? {};
 
         if (
             !Array.isArray(skills) ||
@@ -438,9 +486,7 @@ export const approveAISkills = async (req, res) => {
         }
 
         const profile = user.profile || {};
-
-        const currentAnalysisDate =
-            profile.aiAnalyzedAt;
+        const currentAnalysisDate = profile.aiAnalyzedAt;
 
         if (!currentAnalysisDate) {
             return res.status(400).json({
@@ -450,16 +496,12 @@ export const approveAISkills = async (req, res) => {
             });
         }
 
-        const submittedDate = Date.parse(
-            analyzedAt || ""
-        );
+        const submittedDate = Date.parse(analyzedAt || "");
 
         if (
             !Number.isFinite(submittedDate) ||
             submittedDate !==
-                new Date(
-                    currentAnalysisDate
-                ).getTime()
+                new Date(currentAnalysisDate).getTime()
         ) {
             return res.status(409).json({
                 success: false,
@@ -468,8 +510,7 @@ export const approveAISkills = async (req, res) => {
             });
         }
 
-        const detected =
-            profile.aiDetectedSkills || [];
+        const detected = profile.aiDetectedSkills || [];
 
         const detectedMap = new Map(
             detected.map((skill) => [
@@ -480,18 +521,15 @@ export const approveAISkills = async (req, res) => {
 
         const requestedKeys = [
             ...new Set(
-                skills.map(
-                    (skill) =>
-                        skill.trim().toLowerCase()
+                skills.map((skill) =>
+                    skill.trim().toLowerCase()
                 )
             )
         ];
 
-        const invalidSkills =
-            requestedKeys.filter(
-                (key) =>
-                    !detectedMap.has(key)
-            );
+        const invalidSkills = requestedKeys.filter(
+            (key) => !detectedMap.has(key)
+        );
 
         if (invalidSkills.length > 0) {
             return res.status(400).json({
@@ -501,35 +539,30 @@ export const approveAISkills = async (req, res) => {
             });
         }
 
-        const approvedSkills =
-            requestedKeys.map(
-                (key) =>
-                    detectedMap.get(key)
-            );
+        const approvedSkills = requestedKeys.map(
+            (key) => detectedMap.get(key)
+        );
 
-        // Atomic update prevents approval of an
-        // outdated resume analysis.
-        const updatedUser =
-            await User.findOneAndUpdate(
-                {
-                    _id: req.id,
-                    role: "student",
-                    "profile.aiAnalyzedAt":
-                        currentAnalysisDate
-                },
-                {
-                    $set: {
-                        "profile.approvedResumeSkills":
-                            approvedSkills,
-                        "profile.aiSkillsApprovedAt":
-                            new Date()
-                    }
-                },
-                {
-                    new: true,
-                    runValidators: true
+        // Prevent approval of outdated resume analysis
+        const updatedUser = await User.findOneAndUpdate(
+            {
+                _id: req.id,
+                role: "student",
+                "profile.aiAnalyzedAt": currentAnalysisDate
+            },
+            {
+                $set: {
+                    "profile.approvedResumeSkills":
+                        approvedSkills,
+                    "profile.aiSkillsApprovedAt":
+                        new Date()
                 }
-            );
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
 
         if (!updatedUser) {
             return res.status(409).json({
@@ -543,24 +576,17 @@ export const approveAISkills = async (req, res) => {
             success: true,
             message:
                 `${approvedSkills.length} resume skills approved successfully`,
-            skills:
-                updatedUser.profile.skills || [],
-            approvedResumeSkills:
-                approvedSkills,
+            skills: updatedUser.profile.skills || [],
+            approvedResumeSkills: approvedSkills,
             aiSkillsApprovedAt:
                 updatedUser.profile.aiSkillsApprovedAt
         });
-
     } catch (error) {
-        console.error(
-            "Approve AI skills error:",
-            error
-        );
+        console.error("Approve AI skills error:", error);
 
         return res.status(500).json({
             success: false,
-            message:
-                "Unable to approve AI skills"
+            message: "Unable to approve AI skills"
         });
     }
 };
@@ -568,13 +594,12 @@ export const approveAISkills = async (req, res) => {
 // 6. Personalized job recommendations
 export const getRecommendedJobs = async (req, res) => {
     try {
-        const user = await User.findById(req.id)
-            .select(
-                "role profile.skills " +
-                "profile.aiAnalyzedAt " +
-                "profile.approvedResumeSkills " +
-                "profile.aiSkillsApprovedAt"
-            );
+        const user = await User.findById(req.id).select(
+            "role profile.skills " +
+            "profile.aiAnalyzedAt " +
+            "profile.approvedResumeSkills " +
+            "profile.aiSkillsApprovedAt"
+        );
 
         if (!user) {
             return res.status(404).json({
@@ -592,9 +617,7 @@ export const getRecommendedJobs = async (req, res) => {
         }
 
         const profile = user.profile || {};
-
-        const hasAnalysis =
-            Boolean(profile.aiAnalyzedAt);
+        const hasAnalysis = Boolean(profile.aiAnalyzedAt);
 
         // Require approval for the latest analysis
         const awaitingApproval =
@@ -620,17 +643,11 @@ export const getRecommendedJobs = async (req, res) => {
             });
         }
 
-        // After resume analysis, use ONLY the
-        // latest approved resume-specific skills.
-        // Before the first analysis, preserve
-        // the original profile-skills behavior.
+        // Use approved resume skills after analysis.
+        // Before first analysis, use profile skills.
         const recommendationSkills = hasAnalysis
-            ? (
-                profile.approvedResumeSkills || []
-            )
-            : (
-                profile.skills || []
-            );
+            ? profile.approvedResumeSkills || []
+            : profile.skills || [];
 
         if (recommendationSkills.length === 0) {
             return res.status(200).json({
@@ -649,50 +666,37 @@ export const getRecommendedJobs = async (req, res) => {
                 "salary location jobType " +
                 "experienceLevel company createdAt"
             )
-            .populate(
-                "company",
-                "name"
-            )
-            .sort({
-                createdAt: -1
-            })
+            .populate("company", "name")
+            .sort({ createdAt: -1 })
             .limit(500)
             .lean();
 
-        const recommendations = jobs.map(
-            (job) => {
-                const comparison = compareSkills(
-                    recommendationSkills,
-                    job.requirements || []
-                );
+        const recommendations = jobs.map((job) => {
+            const comparison = compareSkills(
+                recommendationSkills,
+                job.requirements || []
+            );
 
-                return {
-                    job: {
-                        _id: job._id,
-                        title: job.title,
-                        description:
-                            job.description,
-                        company:
-                            job.company?.name ||
-                            "Unknown",
-                        location:
-                            job.location,
-                        salary:
-                            job.salary,
-                        jobType:
-                            job.jobType,
-                        experienceLevel:
-                            job.experienceLevel
-                    },
-                    ...comparison,
-                    suggestions:
-                        comparison.missingSkills.map(
-                            (skill) =>
-                                `Consider learning or gaining experience with ${skill}.`
-                        )
-                };
-            }
-        );
+            return {
+                job: {
+                    _id: job._id,
+                    title: job.title,
+                    description: job.description,
+                    company:
+                        job.company?.name || "Unknown",
+                    location: job.location,
+                    salary: job.salary,
+                    jobType: job.jobType,
+                    experienceLevel: job.experienceLevel
+                },
+                ...comparison,
+                suggestions:
+                    comparison.missingSkills.map(
+                        (skill) =>
+                            `Consider learning or gaining experience with ${skill}.`
+                    )
+            };
+        });
 
         const ranked = recommendations
             .filter(
@@ -712,16 +716,11 @@ export const getRecommendedJobs = async (req, res) => {
             message:
                 "Job recommendations generated successfully",
             total: ranked.length,
-            recommendations:
-                ranked.slice(0, 20),
+            recommendations: ranked.slice(0, 20),
             awaitingApproval: false
         });
-
     } catch (error) {
-        console.error(
-            "Job recommendation error:",
-            error
-        );
+        console.error("Job recommendation error:", error);
 
         return res.status(500).json({
             success: false,

@@ -1,5 +1,5 @@
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import { Loader2, Upload, FileSearch } from "lucide-react";
@@ -9,10 +9,25 @@ import { AI_API_END_POINT } from "@/utils/constant";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 
+// Allows the backend time for one retry during AI cold starts.
+// Hosting platforms may impose shorter request limits.
+const AI_REQUEST_TIMEOUT = 250000;
+
 const AIResumeAnalyzer = ({ onAnalysisComplete }) => {
     const [file, setFile] = useState(null);
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
+    const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+    useEffect(() => {
+        if (!loading) return;
+
+        const interval = setInterval(() => {
+            setElapsedSeconds((previous) => previous + 1);
+        }, 1000);
+
+        return () => clearInterval(interval);
+    }, [loading]);
 
     // Handle PDF selection
     const handleFileChange = (e) => {
@@ -44,8 +59,10 @@ const AIResumeAnalyzer = ({ onAnalysisComplete }) => {
 
     // Analyze uploaded resume
     const handleAnalyze = async () => {
-        if (!file) {
-            toast.error("Please select a PDF resume");
+        if (!file || loading) {
+            if (!file) {
+                toast.error("Please select a PDF resume");
+            }
             return;
         }
 
@@ -54,6 +71,7 @@ const AIResumeAnalyzer = ({ onAnalysisComplete }) => {
 
         try {
             setLoading(true);
+            setElapsedSeconds(0);
             setResult(null);
 
             const response = await axios.post(
@@ -61,7 +79,7 @@ const AIResumeAnalyzer = ({ onAnalysisComplete }) => {
                 formData,
                 {
                     withCredentials: true,
-                    timeout: 60000
+                    timeout: AI_REQUEST_TIMEOUT
                 }
             );
 
@@ -87,22 +105,36 @@ const AIResumeAnalyzer = ({ onAnalysisComplete }) => {
                     "Resume analysis failed"
                 );
             }
-
         } catch (error) {
-            console.error(
-                "Resume analysis error:",
-                error
-            );
+            console.error("Resume analysis error:", error);
 
-            toast.error(
+            let message =
                 error.response?.data?.message ||
-                "Unable to analyze resume. Check your servers."
-            );
+                "Unable to analyze resume. Please try again.";
 
+            if (
+                error.code === "ECONNABORTED" ||
+                error.code === "ETIMEDOUT"
+            ) {
+                message =
+                    "AI analysis is taking too long. Please try again.";
+            } else if (!error.response) {
+                message =
+                    "Unable to connect to the server. Please check your connection and try again.";
+            }
+
+            toast.error(message, {
+                duration: 6000
+            });
         } finally {
             setLoading(false);
         }
     };
+
+    const loadingMessage =
+        elapsedSeconds >= 30
+            ? "The AI service may be waking up. Please wait..."
+            : "Our AI is reading your resume and detecting skills...";
 
     return (
         <div className="max-w-4xl mx-auto bg-white border border-gray-200 rounded-2xl my-6 p-6">
@@ -156,6 +188,37 @@ const AIResumeAnalyzer = ({ onAnalysisComplete }) => {
                 )}
             </Button>
 
+            {/* Loading Feedback */}
+            {loading && (
+                <div
+                    className="mt-5 rounded-lg border border-purple-200 bg-purple-50 p-4"
+                    role="status"
+                    aria-live="polite"
+                >
+                    <div className="flex items-start gap-3">
+                        <Loader2
+                            className="h-5 w-5 animate-spin text-purple-600 mt-0.5"
+                            aria-hidden="true"
+                        />
+
+                        <div>
+                            <p className="font-medium text-purple-900">
+                                {loadingMessage}
+                            </p>
+
+                            <p className="text-sm text-purple-700 mt-1">
+                                Elapsed time: {elapsedSeconds} seconds
+                            </p>
+
+                            <p className="text-xs text-purple-600 mt-2">
+                                Please keep this page open while
+                                the analysis is running.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Analysis Results */}
             {result && (
                 <div className="mt-6 border-t pt-5">
@@ -175,7 +238,6 @@ const AIResumeAnalyzer = ({ onAnalysisComplete }) => {
 
                     {/* Detected Skill Badges */}
                     <div className="flex flex-wrap gap-2">
-
                         {result.skills?.length > 0 ? (
                             result.skills.map((skill, index) => (
                                 <Badge
