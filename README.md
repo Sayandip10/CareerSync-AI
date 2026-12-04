@@ -1,4 +1,5 @@
-AI-Powered Job Portal
+# CareerSync AI 🚀
+### AI-Powered Job Portal & Smart Recruitment Platform
 A full-stack job portal for students and recruiters, featuring job discovery, applications, recruiter management, and AI-assisted resume analysis and job recommendations.
 Live application: https://jobportal-yt-main-peach.vercel.app
 Overview
