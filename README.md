@@ -2,7 +2,7 @@ AI-Powered Job Portal
 A full-stack job portal for students and recruiters, featuring job discovery, applications, recruiter management, and AI-assisted resume analysis and job recommendations.
 Live application: https://jobportal-yt-main-peach.vercel.app
 Overview
-The application connects students seeking opportunities with recruiters managing openings and applicants. A separate Python FastAPI service hosts a custom BiLSTM-based resume analysis workflow, integrated with the Node.js API.
+The application connects students seeking opportunities with recruiters managing openings and applicants. A separate Python FastAPI service hosts a custom BiLSTM-based resume analysis workflow, integrated with the Node.js API. 
 Features
 Students
 Register, sign in, and manage a profile.
