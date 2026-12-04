@@ -1,77 +1,78 @@
-# CareerSync AI 🚀
-### AI-Powered Job Portal & Smart Recruitment Platform
-A full-stack job portal for students and recruiters, featuring job discovery, applications, recruiter management, and AI-assisted resume analysis and job recommendations.
-Live application: https://jobportal-yt-main-peach.vercel.app
-Overview
-The application connects students seeking opportunities with recruiters managing openings and applicants. A separate Python FastAPI service hosts a custom BiLSTM-based resume analysis workflow, integrated with the Node.js API. 
+
+
+CareerSync AI
+AI-Powered Job Portal & Smart Recruitment Platform
+
+CareerSync AI is a full-stack recruitment platform connecting students and recruiters. It supports job discovery, applications, recruiter workflows, and AI-assisted resume skill analysis and job recommendations.
+
+Live Demo · GitHub Repository
+
 Features
 Students
-Register, sign in, and manage a profile.
-Browse and search job openings, view descriptions, and apply.
-Upload a PDF resume for AI-assisted skill analysis.
-Review and approve extracted skills and explore recommended jobs.
+Register and sign in
+Browse and search job listings
+View job details and apply for jobs
+Manage a profile and upload a resume
+Analyze a PDF resume using an AI service
+Review detected skills and receive personalized job recommendations
 Recruiters
-Register and sign in with a recruiter account.
-Create and manage company profiles, including company logos.
-Publish and update job postings.
-Review applicants and update application statuses.
-Platform
-Role-based access controls and authenticated API routes.
-MongoDB-backed data persistence.
-Cloudinary-backed uploads.
-Separate web frontend, Node.js API, and Python AI inference service.
+Register and sign in as a recruiter
+Create and manage company profiles
+Post and update job listings
+Review applicants and manage application statuses
 Tech Stack
 Layer	Technologies
-Frontend	React, Vite, Redux Toolkit, React Router, Tailwind CSS
-Backend	Node.js, Express.js, REST APIs
+Frontend	React, Vite
+Backend	Node.js, Express.js
 Database	MongoDB, Mongoose
-Authentication	JWT, HTTP-only cookies, bcrypt
 AI service	Python, FastAPI, custom BiLSTM model
-Uploads	Cloudinary, Multer
+Authentication	JWT, HTTP-only cookies
+File uploads	Cloudinary
 Deployment	Vercel (frontend), Render (Node.js and Python services)
 Architecture
-```text
-React + Vite frontend (Vercel)
-          |
-          | HTTP requests / authenticated sessions
-          v
-Node.js + Express API (Render) ----> MongoDB Atlas
-          |                  \
-          |                   ---> Cloudinary (uploads)
-          |
-          | Resume analysis request
-          v
-Python + FastAPI AI service (Render)
-          |
-          v
-Custom BiLSTM-based analysis
-```
-Running Locally
-You will need Node.js, npm, Python, and access to MongoDB and Cloudinary. The repository's folder names and AI-service installation instructions should be checked before following these commands.
-Frontend
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Set the frontend's `VITE_API_BASE_URL` to the local Node.js API URL (for example, `http://localhost:8000`).
-Node.js API
-```bash
-cd backend
-npm install
-npm run dev
-```
-Configure environment variables for your MongoDB connection, JWT signing secret, Cloudinary credentials, frontend CORS origins, and Python AI service URL. Refer to the names used in the backend source code; never commit actual secrets.
-Python AI service
-Install the dependencies specified by the AI service's Python requirements file, configure its model assets, and start the FastAPI application according to that service's setup. For a local development environment, the service has previously been run on port `8001`.
-Deployment
+React / Vite frontend (Vercel)
+        |
+        v
+Node.js / Express REST API (Render)
+        |                     \
+        v                      v
+MongoDB Atlas           Python / FastAPI (Render)
+                              |
+                              v
+                       BiLSTM resume analysis
+The frontend communicates with the Express backend. The backend manages authentication, jobs, companies, applications, and database operations. Resume analysis requests are forwarded to the Python FastAPI service, which runs the custom BiLSTM-based analysis workflow.
+
+Live Deployment
 Frontend: https://jobportal-yt-main-peach.vercel.app
-Node.js API health: https://jobportal-yt-main-1-wb7u.onrender.com/health
-Python AI health: https://jobportal-yt-main-830w.onrender.com/health
-Free-tier hosting note: Render instances may spin down when idle. The first AI analysis request after inactivity can take longer while the service starts; retrying after it wakes may be necessary.
-Future Improvements
-More reliable cold-start handling for AI inference.
-Expanded automated integration tests.
-Improved pagination and filtering for large job catalogs.
+Backend health: https://jobportal-yt-main-1-wb7u.onrender.com/health
+AI service health: https://jobportal-yt-main-830w.onrender.com/health
+Demo note: Render free instances can spin down after inactivity. The first AI analysis request may take longer while the Python service starts, and an initial request may need to be retried.
+
+Running Locally
+This repository contains a React frontend, an Express backend, and a separate Python AI service. Install dependencies and configure environment variables for each service according to its folder structure and existing configuration.
+
+Typical development steps:
+
+Clone the repository.
+Install Node.js dependencies for the frontend and backend using npm install in their respective directories.
+Configure the backend's MongoDB connection, JWT secret, Cloudinary credentials, frontend CORS origins, and AI service URL using environment variables.
+Install the Python AI service's dependencies from its requirements file and configure its model artifacts.
+Start each service using the scripts and commands defined in the repository.
+Do not commit .env files, API keys, database credentials, or model secrets.
+
+Deployment Notes
+The React frontend is deployed to Vercel.
+The Express API and Python FastAPI service are deployed separately on Render.
+For React Router deep links, Vercel should be configured to rewrite frontend routes to index.html.
+After changing the GitHub repository name, confirm that Vercel and Render remain connected to the renamed repository.
 Project Purpose
-Built as a full-stack development and applied AI learning project, demonstrating frontend development, REST API design, database modeling, authentication, cloud deployment, and integration of a Python machine-learning service.
+Built as a hands-on learning and portfolio project to practice full-stack development, REST API integration, role-based workflows, deployment, and integration of a custom machine-learning model into a web application.
+
+Author
+Sayandip · GitHub
+
+
+
+
+
+⋮⋮⋮⋮
