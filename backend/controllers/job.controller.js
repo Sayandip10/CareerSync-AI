@@ -1,122 +1,220 @@
-import { Job } from "../models/job.model.js";
 
-// admin post krega job
+import mongoose from "mongoose";
+import { Job } from "../models/job.model.js";
+import { Company } from "../models/company.model.js";
+
+// Validate job form data
+const validateJobData = (data) => {
+    const {
+        title,
+        description,
+        requirements,
+        salary,
+        location,
+        jobType,
+        experience,
+        position
+    } = data;
+
+    const textFields = [
+        title,
+        description,
+        requirements,
+        location,
+        jobType
+    ];
+
+    if (
+        textFields.some(
+            value =>
+                typeof value !== "string" ||
+                !value.trim()
+        )
+    ) {
+        return null;
+    }
+
+    const validNumber = (value) =>
+        (typeof value === "string" ||
+            typeof value === "number") &&
+        String(value).trim() !== "" &&
+        Number.isFinite(Number(value));
+
+    if (
+        !validNumber(salary) ||
+        !validNumber(experience) ||
+        !validNumber(position)
+    ) {
+        return null;
+    }
+
+    const salaryNumber = Number(salary);
+    const experienceNumber = Number(experience);
+    const positionNumber = Number(position);
+
+    if (
+        salaryNumber < 0 ||
+        experienceNumber < 0 ||
+        positionNumber < 1 ||
+        !Number.isInteger(positionNumber)
+    ) {
+        return null;
+    }
+
+    const requirementsArray = requirements
+        .split(",")
+        .map(item => item.trim())
+        .filter(Boolean);
+
+    if (requirementsArray.length === 0) {
+        return null;
+    }
+
+    return {
+        title: title.trim(),
+        description: description.trim(),
+        requirements: requirementsArray,
+        salary: salaryNumber,
+        location: location.trim(),
+        jobType: jobType.trim(),
+        experienceLevel: experienceNumber,
+        position: positionNumber
+    };
+};
+
+// POST JOB - RECRUITER ONLY
 export const postJob = async (req, res) => {
     try {
-        const { title, description, requirements, salary, location, jobType, experience, position, companyId } = req.body;
-        const userId = req.id;
+        const { companyId } = req.body;
 
-        if (!title || !description || !requirements || !salary || !location || !jobType || !experience || !position || !companyId) {
+        const jobData = validateJobData(req.body);
+
+        if (
+            !jobData ||
+            !mongoose.isValidObjectId(companyId)
+        ) {
             return res.status(400).json({
-                message: "Somethin is missing.",
+                message: "Please provide valid job details",
                 success: false
-            })
-        };
-        const job = await Job.create({
-            title,
-            description,
-            requirements: requirements.split(","),
-            salary: Number(salary),
-            location,
-            jobType,
-            experienceLevel: experience,
-            position,
-            company: companyId,
-            created_by: userId
+            });
+        }
+
+        // Recruiter must own the selected company
+        const company = await Company.findOne({
+            _id: companyId,
+            userId: req.id
         });
+
+        if (!company) {
+            return res.status(403).json({
+                message: "You cannot post jobs for this company",
+                success: false
+            });
+        }
+
+        const job = await Job.create({
+            ...jobData,
+            company: company._id,
+            created_by: req.id
+        });
+
         return res.status(201).json({
-            message: "New job created successfully.",
+            message: "New job created successfully",
             job,
             success: true
         });
+
     } catch (error) {
-        console.log(error);
+        console.error("Post job error:", error);
+
+        if (error.name === "ValidationError") {
+            return res.status(400).json({
+                message: "Invalid job details",
+                success: false
+            });
+        }
+
+        return res.status(500).json({
+            message: "Failed to create job",
+            success: false
+        });
     }
-}
-// student k liye
+};
+
+// GET ALL JOBS - STUDENTS / AUTHENTICATED USERS
 export const getAllJobs = async (req, res) => {
     try {
-        const keyword = req.query.keyword || "";
-        const query = {
-            $or: [
-                { title: { $regex: keyword, $options: "i" } },
-                { description: { $regex: keyword, $options: "i" } },
-            ]
-        };
-        const jobs = await Job.find(query).populate({
-            path: "company"
-        }).sort({ createdAt: -1 });
-        if (!jobs) {
-            return res.status(404).json({
-                message: "Jobs not found.",
+        const keyword =
+            typeof req.query.keyword === "string"
+                ? req.query.keyword.trim()
+                : "";
+
+        if (keyword.length > 100) {
+            return res.status(400).json({
+                message: "Search keyword is too long",
                 success: false
-            })
-        };
+            });
+        }
+
+        const query = {};
+
+        if (keyword) {
+            // Escape special regex characters
+            const escapedKeyword = keyword.replace(
+                /[.*+?^${}()|[\]\\]/g,
+                "\\$&"
+            );
+
+            query.$or = [
+                {
+                    title: {
+                        $regex: escapedKeyword,
+                        $options: "i"
+                    }
+                },
+                {
+                    description: {
+                        $regex: escapedKeyword,
+                        $options: "i"
+                    }
+                }
+            ];
+        }
+
+        const jobs = await Job.find(query)
+            .populate("company")
+            .sort({ createdAt: -1 })
+            .limit(100);
+
         return res.status(200).json({
             jobs,
             success: true
-        })
+        });
+
     } catch (error) {
-        console.log(error);
+        console.error("Get all jobs error:", error);
+
+        return res.status(500).json({
+            message: "Failed to retrieve jobs",
+            success: false
+        });
     }
-}
-// student
+};
+
+// GET JOB BY ID
 export const getJobById = async (req, res) => {
     try {
         const jobId = req.params.id;
-        const job = await Job.findById(jobId).populate({
-            path:"applications"
-        });
-        if (!job) {
-            return res.status(404).json({
-                message: "Jobs not found.",
+
+        if (!mongoose.isValidObjectId(jobId)) {
+            return res.status(400).json({
+                message: "Invalid job ID",
                 success: false
-            })
-        };
-        return res.status(200).json({ job, success: true });
-    } catch (error) {
-        console.log(error);
-    }
-}
-// admin kitne job create kra hai abhi tk
-export const getAdminJobs = async (req, res) => {
-    try {
-        const adminId = req.id;
-        const jobs = await Job.find({ created_by: adminId }).populate({
-            path:'company',
-            createdAt:-1
-        });
-        if (!jobs) {
-            return res.status(404).json({
-                message: "Jobs not found.",
-                success: false
-            })
-        };
-        return res.status(200).json({
-            jobs,
-            success: true
-        })
-    } catch (error) {
-        console.log(error);
-    }
-}
+            });
+        }
 
-
-export const updateJob = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const {
-            title,
-            description,
-            requirements,
-            salary,
-            location,
-            jobType,
-            experience,
-            position
-        } = req.body;
-
-        const job = await Job.findById(id);
+        const job = await Job.findById(jobId)
+            .populate("company");
 
         if (!job) {
             return res.status(404).json({
@@ -125,54 +223,87 @@ export const updateJob = async (req, res) => {
             });
         }
 
-        // Only the recruiter who posted the job can edit it
-        if (job.created_by.toString() !== req.id.toString()) {
-            return res.status(403).json({
-                message: "You are not allowed to edit this job",
+        return res.status(200).json({
+            job,
+            success: true
+        });
+
+    } catch (error) {
+        console.error("Get job error:", error);
+
+        return res.status(500).json({
+            message: "Failed to retrieve job",
+            success: false
+        });
+    }
+};
+
+// GET RECRUITER'S JOBS
+export const getAdminJobs = async (req, res) => {
+    try {
+        const jobs = await Job.find({
+            created_by: req.id
+        })
+            .populate("company")
+            .sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            jobs,
+            success: true
+        });
+
+    } catch (error) {
+        console.error("Get recruiter jobs error:", error);
+
+        return res.status(500).json({
+            message: "Failed to retrieve recruiter jobs",
+            success: false
+        });
+    }
+};
+
+// UPDATE JOB - OWNER ONLY
+export const updateJob = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({
+                message: "Invalid job ID",
                 success: false
             });
         }
 
-        const salaryNumber = Number(salary);
-        const experienceNumber = Number(experience);
-        const positionNumber = Number(position);
+        const jobData = validateJobData(req.body);
 
-        if (
-            !title?.trim() ||
-            !description?.trim() ||
-            !location?.trim() ||
-            !jobType?.trim() ||
-            !requirements?.trim() ||
-            salary === "" ||
-            experience === "" ||
-            position === "" ||
-            !Number.isFinite(salaryNumber) ||
-            salaryNumber < 0 ||
-            !Number.isFinite(experienceNumber) ||
-            experienceNumber < 0 ||
-            !Number.isFinite(positionNumber) ||
-            !Number.isInteger(positionNumber) ||
-            positionNumber < 1
-        ) {
+        if (!jobData) {
             return res.status(400).json({
                 message: "Please enter valid job details",
                 success: false
             });
         }
 
-        job.title = title.trim();
-        job.description = description.trim();
-        job.requirements = requirements
-            .split(",")
-            .map(item => item.trim())
-            .filter(Boolean);
-        job.salary = salaryNumber;
-        job.location = location.trim();
-        job.jobType = jobType.trim();
-        job.experienceLevel = experienceNumber;
-        job.position = positionNumber;
+        // Atomic ownership check and update
+        const job = await Job.findOneAndUpdate(
+            {
+                _id: id,
+                created_by: req.id
+            },
+            {
+                $set: jobData
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
 
-        await job.save();
+        if (!job) {
+            return res.status(404).json({
+                message: "Job not found or access denied",
+                success: false
+            });
+        }
 
         return res.status(200).json({
             message: "Job updated successfully",
@@ -181,11 +312,18 @@ export const updateJob = async (req, res) => {
         });
 
     } catch (error) {
-        console.log(error);
+        console.error("Update job error:", error);
+
+        if (error.name === "ValidationError") {
+            return res.status(400).json({
+                message: "Invalid job details",
+                success: false
+            });
+        }
+
         return res.status(500).json({
             message: "Failed to update job",
             success: false
         });
     }
 };
-

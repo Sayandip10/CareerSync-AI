@@ -1,6 +1,8 @@
 
 import express from "express";
 import isAuthenticated from "../middlewares/isAuthenticated.js";
+import authorizeRoles from "../middlewares/authorizeRoles.js";
+
 import {
     getAdminJobs,
     getAllJobs,
@@ -11,12 +13,39 @@ import {
 
 const router = express.Router();
 
-router.route("/post").post(isAuthenticated, postJob);
-router.route("/get").get(isAuthenticated, getAllJobs);
-router.route("/getadminjobs").get(isAuthenticated, getAdminJobs);
-router.route("/get/:id").get(isAuthenticated, getJobById);
+// Recruiter-only routes
+router.post(
+    "/post",
+    isAuthenticated,
+    authorizeRoles("recruiter"),
+    postJob
+);
 
-// Update an existing job
-router.route("/update/:id").put(isAuthenticated, updateJob);
+router.get(
+    "/getadminjobs",
+    isAuthenticated,
+    authorizeRoles("recruiter"),
+    getAdminJobs
+);
+
+router.put(
+    "/update/:id",
+    isAuthenticated,
+    authorizeRoles("recruiter"),
+    updateJob
+);
+
+// Job browsing for authenticated users
+router.get(
+    "/get",
+    isAuthenticated,
+    getAllJobs
+);
+
+router.get(
+    "/get/:id",
+    isAuthenticated,
+    getJobById
+);
 
 export default router;

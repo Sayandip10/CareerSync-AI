@@ -11,6 +11,7 @@ import companyRoute from "./routes/company.route.js";
 import jobRoute from "./routes/job.route.js";
 import applicationRoute from "./routes/application.route.js";
 import aiRoute from "./routes/ai.route.js";
+import verifyOrigin from "./middlewares/verifyOrigin.js";
 
 // Load environment variables
 dotenv.config();
@@ -131,6 +132,9 @@ app.use(
 
 // Cookie parser
 app.use(cookieParser());
+
+// Protect state-changing API requests against CSRF
+app.use("/api/v1", verifyOrigin);
 
 // Health check
 app.get("/health", (req, res) => {
